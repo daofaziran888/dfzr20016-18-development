@@ -48,6 +48,30 @@ def _get_threshold(param_name: str, default: float) -> float:
     return default
 
 
+DEFAULT_MIN_CONFIDENCE = 0.15
+DEFAULT_CONFIDENCE_MARGIN = 0.05
+
+
+def resolve_thresholds(overrides: dict[str, float] | None = None) -> dict[str, float]:
+    """解析本轮判定门槛；批量重估传入快照时按快照固定，不读当前配置。"""
+    if overrides:
+        return {
+            "min_confidence": float(
+                overrides.get("min_confidence", _get_threshold("min_confidence", DEFAULT_MIN_CONFIDENCE))
+            ),
+            "confidence_margin": float(
+                overrides.get(
+                    "confidence_margin",
+                    _get_threshold("confidence_margin", DEFAULT_CONFIDENCE_MARGIN),
+                )
+            ),
+        }
+    return {
+        "min_confidence": _get_threshold("min_confidence", DEFAULT_MIN_CONFIDENCE),
+        "confidence_margin": _get_threshold("confidence_margin", DEFAULT_CONFIDENCE_MARGIN),
+    }
+
+
 class IntentPredictService(BaseModuleService):
     MODULE = "intent_predict"
     ENTITY = "预测结果"
@@ -61,6 +85,19 @@ class IntentPredictService(BaseModuleService):
 
     def predict_intent(self, text: str) -> dict[str, Any]:
         """对咨询文本执行 TF-IDF 意图分类，返回预测分类、置信度分数、参考样本。"""
+        return self.classify(text)
+
+    def classify(
+        self,
+        text: str,
+        *,
+        thresholds: dict[str, float] | None = None,
+    ) -> dict[str, Any]:
+        """执行分类评分。
+
+        thresholds 为 None 时读取当前已确认门槛；批量重估传入批次锁定的门槛快照，
+        保证同一批次（含断点后续算的条目）始终按同一轮门槛出分。
+        """
         text = text.strip()
         if len(text) < 2:
             return {"预测分类": None, "置信度分数": 0.0, "参考样本": None, "需人工复核": True}
@@ -146,18 +183,24 @@ class IntentPredictService(BaseModuleService):
         best_score, best_sample = scores[best_label]
         runner_up_score = scores[ranked[1]][0] if len(ranked) > 1 else 0.0
 
-        # 从阈值配置读取判断标准
-        min_conf = _get_threshold("min_confidence", 0.15)
-        margin = _get_threshold("confidence_margin", 0.05)
+        # 从阈值配置读取判断标准；批量重估使用批次锁定的门槛快照
+        resolved = resolve_thresholds(thresholds)
+        min_conf = resolved["min_confidence"]
+        margin = resolved["confidence_margin"]
         certain = best_score >= min_conf and best_score - runner_up_score >= margin
 
+        display_category = best_label if certain else f"{best_label}(低置信度)"
         return {
-            "预测分类": best_label if certain else f"{best_label}(低置信度)",
+            "预测分类": display_category,
+            "最佳分类": best_label,
             "置信度分数": round(best_score, 4),
             "参考样本": best_sample,
             "需人工复核": not certain,
             "备选分类": ranked[1] if len(ranked) > 1 else None,
             "备选分数": round(runner_up_score, 4) if len(ranked) > 1 else 0.0,
+            "min_confidence": min_conf,
+            "confidence_margin": margin,
+            "分数余量": round(best_score - runner_up_score, 4),
         }
 
     def compute_model_stats(self) -> dict[str, Any]:

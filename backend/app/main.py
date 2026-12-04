@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.triage_feature import router as feature_router, router_feature
+from app.routers.reeval import router as reeval_router
 from app.config import settings
 from app.routers import ROUTERS
 from app.store import store
@@ -39,5 +40,8 @@ def overview() -> dict[str, object]:
 # 否则固定路径会被动态路径抢先匹配。
 app.include_router(feature_router)
 app.include_router(router_feature)
+# 批量重估专用路由（含 /api/reeval-batches 等别名），必须在通用 /api/{module}
+# 资源路由之前注册，避免具体路径被动态模块路由抢先匹配。
+app.include_router(reeval_router)
 for module in ROUTERS:
     app.include_router(module.router)

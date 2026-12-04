@@ -69,6 +69,40 @@ npm run dev
 | 标注工具 | `label_tool` | 标注数据 | 原始文本、标注类别、标注人员 |
 | 阈值配置 | `threshold` | 配置参数 | 参数名称、当前阈值、生效时间 |
 
+## 批量重估（门槛变更后的复核重算）
+
+阈值门槛调整后，尚未被客服领取的复核咨询仍挂着旧判断。系统新增独立的批量重估链路
+（`backend/app/services/batch_reeval.py`、`backend/app/routers/reeval.py`，
+前端 `frontend/src/views/ReevalView.vue`，导航「批量重估」 `/reeval`）：
+
+- 运营在批量窗口多选**未领取**的复核咨询创建批次；批次创建时冻结本轮门槛
+  （`threshold_version` + `min_confidence/confidence_margin` 完整快照与来源配置），
+  批次内所有条目——包括断点后续算的条目——始终按同一版本出分。
+- 每条条目重算 TF-IDF 分数并计算 `得分差 = 新分数 - 旧分数`；本轮门槛下仍不确定的
+  咨询自动收进「重估结果单」。每条结果与每张回执只追加、不覆盖，永久带得回所用门槛
+  版本与旧分类；之后切换阈值不会改写已重估的分数。
+- 处理是可断点续算的：`POST /api/reeval-batches/{id}/process-next` 每次只出一条分
+  （Q7 出分后 Q8 仍为 `待计算`），`POST /api/reeval-batches/{id}/continue`
+  （别名 `resume/run/process`，服务方法 `continue_batch/run_batch`）是同一批的原入口，
+  已出分条目幂等保留旧结果。
+- 领取与重估交错时以人工复核为准：客服通过 `POST /api/human_review/{id}/claim`
+  或人工复核模块的「领取复核」动作领取，领取登记（`review_claim`）按咨询键保证
+  同一咨询只有一次有效的在办人工复核（同一领取人幂等，他人领取返回 409）；
+  批次处理到已领取条目时记为 `已被领取` 并让渡写回，随后继续处理后续确有资格的条目。
+  提交复核时会按重估结果单核对实际在办判断，把结果单号/门槛版本/核对结论回写复核记录，
+  并留下「人工领取」「人工复核」回执。
+- 关闭/重开批量窗口只切换窗口状态，批次、条目（`待计算/计算中/已出分/已被领取`）、
+  结果单与回执均在持久化库中，重开后交错状态原样恢复；中断在 `计算中` 的条目可由
+  原入口重新计算。
+- 回执可按咨询编号找回：`GET /api/reeval-receipts/consult/{consult_no}`
+  （如 Q7 的原出分回执），也可按回执号 `GET /api/reeval-receipts/{receipt_no}` 查询。
+
+主要接口前缀：`/api/reeval-batches`（同时暴露 `/api/batch-reeval`、
+`/api/reeval/batches`、`/api/feature/reeval-batches` 别名）；
+通用资源路由也以模块 key `batch_reeval` / `reeval_batch` 分派到同一服务。
+规格测试见 `backend/tests/test_batch_reeval_spec.py`（8 个场景，含 Q7/Q8 断点、
+门槛版本不可变、领取冲突、窗口重开与 HTTP 契约）。
+
 ## 约定
 
 - 全部模块共享`frontend/src/views/WorkbenchView.vue|tsx`和一套资源路由。

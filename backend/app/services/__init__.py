@@ -5,6 +5,7 @@ from app.services.base import BaseModuleService
 from app.services.inquiry import InquiryService
 from app.services.intent_predict import IntentPredictService
 from app.services.human_review import HumanReviewService
+from app.services.batch_reeval import BatchReevalService
 from app.services.category import CategoryService
 from app.services.keyword_lib import KeywordLibService
 from app.services.similar_case import SimilarCaseService
@@ -21,10 +22,15 @@ from app.services.knowledge import KnowledgeService
 from app.services.label_tool import LabelToolService
 from app.services.threshold import ThresholdService
 
+batch_reeval_service = BatchReevalService()
+
 SERVICES: dict[str, BaseModuleService] = {
     "inquiry": InquiryService(),
     "intent_predict": IntentPredictService(),
     "human_review": HumanReviewService(),
+    "batch_reeval": batch_reeval_service,
+    "reeval_batch": batch_reeval_service,
+    "batch_reeval_batch": batch_reeval_service,
     "category": CategoryService(),
     "keyword_lib": KeywordLibService(),
     "similar_case": SimilarCaseService(),
